@@ -1,52 +1,86 @@
 import argparse
-import math
 import sys
+import tempfile
+import time
 from pathlib import Path
 
-from .markdown import parse
-from .runner import run
+from .output import fix, report
+from .project import collect
+from .runner import execute
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(prog="doctrial")
+    commands = parser.add_subparsers(dest="action", required=True)
+    scan = commands.add_parser("scan", help="discover candidates without running them")
+    check = commands.add_parser("check", help="list or run marked examples")
+    repair = commands.add_parser("fix", help="run trusted examples to refresh expected output")
+    for command in (scan, check, repair):
+        command.add_argument("files", nargs="*", default=[Path(".")], type=Path)
+    for command in (check, repair):
+        command.add_argument("--timeout", type=float, help="seconds per example")
+    check.add_argument("--run", action="store_true", help="execute trusted examples")
+    check.add_argument("--report", type=Path, help="write a new HTML file (requires --run)")
+    mode = repair.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preview", action="store_true", help="execute and display changes")
+    mode.add_argument("--apply", action="store_true", help="execute and update expectations")
+    args = parser.parse_args(argv)
+    if args.action == "check" and args.report:
+        if not args.run or args.report.suffix.lower() != ".html" or args.report.exists():
+            parser.error("--report requires --run and a new .html path")
+    return args
+
+
+def process(args):
+    scan = args.action == "scan"
+    repair = args.action == "fix"
+    timeout, sources, cases = collect(args.files, scan, getattr(args, "timeout", None))
+    if not cases:
+        raise ValueError("No examples found" if scan else "No marked examples found")
+
+    rows, changes, sessions = [], {}, {}
+    with tempfile.TemporaryDirectory(prefix="doctrial-") as root:
+        for index, (path, example) in enumerate(cases):
+            location = f"{path}:{example.line} [{example.language}]"
+            if scan or (not repair and not args.run):
+                label = "LIST" if example.marked else "CANDIDATE"
+                print(f"{label} {location} {example.code.splitlines()[0]}")
+                continue
+
+            directory = Path(root) / str(index)
+            if example.session:
+                directory = sessions.setdefault((path, example.session), directory)
+            directory.mkdir(exist_ok=True)
+            start = time.monotonic()
+            error, actual = execute(example, timeout, str(directory))
+            rows.append((location, error, time.monotonic() - start))
+            if repair and actual is not None:
+                changes.setdefault(path, []).append((example, actual))
+            if error:
+                print(f"FAIL {location}\n{error}")
+            else:
+                print(f"PASS {location}")
+
+    if not rows:
+        print(f"{len(cases)} listed. Only marked examples can run.")
+        return 0
+    failed = sum(bool(error) for _, error, _ in rows)
+    print(f"{len(rows)-failed} passed, {failed} failed")
+    if repair:
+        if args.apply and failed > sum(map(len, changes.values())):
+            print("Execution failed. No files updated.", file=sys.stderr)
+            return 1
+        fix(changes, sources, args.apply)
+        if args.apply:
+            return 0
+    elif args.report:
+        report(args.report, rows)
+    return int(bool(failed))
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="doctrial")
-    check = parser.add_subparsers(required=True).add_parser(
-        "check", help="list or run marked Markdown examples")
-    check.add_argument("files", nargs="+", type=Path)
-    check.add_argument("--run", action="store_true",
-                       help="execute trusted examples with your current permissions")
-    check.add_argument("--timeout", default=10.0, type=float,
-                       help="seconds per example (default 10)")
-    args = parser.parse_args(argv)
-    if not math.isfinite(args.timeout) or args.timeout <= 0:
-        parser.error("--timeout must be finite and positive")
-
-    # Validate every input before starting any subprocess.
-    cases = []
-    for path in args.files:
-        try:
-            examples = parse(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            print(f"{path}:{error}", file=sys.stderr)
-            return 2
-        cases.extend((path, example) for example in examples)
-    if not cases:
-        print("No marked examples found", file=sys.stderr)
+    try:
+        return process(arguments(argv))
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
         return 2
-
-    failed = 0
-    for path, example in cases:
-        location = f"{path}:{example.line} [{example.language}]"
-        if not args.run:
-            print(f"LIST {location} {example.code.splitlines()[0]}")
-            continue
-        error = run(example, args.timeout)
-        if error:
-            failed += 1
-            print(f"FAIL {location}\n{error}")
-        else:
-            print(f"PASS {location}")
-    if args.run:
-        print(f"{len(cases) - failed} passed, {failed} failed")
-    else:
-        print(f"{len(cases)} listed. Use --run only on trusted files.")
-    return int(bool(failed))

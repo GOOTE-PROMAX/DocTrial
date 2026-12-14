@@ -4,7 +4,7 @@
 
 Catch stale commands and incorrect output in Markdown before your readers do.
 Mark the snippets you want to check, then run one command. Python 3.9+ on
-macOS or Linux. No runtime dependencies.
+macOS or Linux. Python 3.9–3.10 use tomli for project configuration.
 
 ## Try it
 
@@ -18,7 +18,7 @@ doctrial check README.md
 doctrial check README.md --run
 ```
 
-The first check lists examples. The second runs the three examples below.
+The first check lists examples. The second runs the five examples below.
 To see a failing check, run `doctrial check examples/stale.md --run`.
 
 ```console
@@ -77,7 +77,7 @@ printf '%s\n' red blue | grep -q blue
 - Use `doctrial check FILE [FILE ...] [--run] [--timeout SECONDS]`.
   The default timeout is 10 seconds per example. Exit codes are 0 for
   success, 1 for failed examples and 2 for invalid input or no examples.
-- Only run trusted files. Each example gets a fresh temporary working
+- Only run trusted files. By default each example gets a fresh temporary working
   directory and closed input, **with your permissions, environment and
   network access**. It can modify files outside that directory. Avoid
   running unreviewed documentation in privileged CI jobs.
@@ -89,6 +89,59 @@ printf '%s\n' red blue | grep -q blue
   prompt characters. This is a line-based scanner. It does not interpret
   Markdown containers or HTML comments. Use a longer outer fence to quote
   examples. Keep output small as it is captured in memory.
+
+## Project workflow
+
+Run from your project root. Directory inputs recurse through .md and .markdown
+files. With no paths, the current directory is used.
+
+```sh
+doctrial scan .
+doctrial check . --run --report results.html
+doctrial fix docs/ --preview
+doctrial fix docs/ --apply
+doctrial check docs/ --run
+```
+
+- **scan** lists unmarked sh, bash and python fences as CANDIDATE. Only LIST
+  examples marked with doctrial are eligible for execution.
+- **check** can write a new, standalone HTML report with durations, diffs and
+  a failures-only filter. Existing files are never overwritten.
+- **fix** runs marked examples even in preview mode. Use only on trusted
+  files. Preview returns 1 on differences. Apply reruns the commands, updates
+  existing text expect blocks and returns 0 on successful writes. A command
+  failure or timeout blocks all edits. Review the diff for unintended output
+  or private data and rerun check before committing.
+
+Optional `doctrial.toml` in the current directory (CLI timeout wins):
+
+```toml
+timeout = 15
+exclude = ["vendor", "docs/archive/*"]
+```
+
+The root .doctrialignore also accepts one glob per line and # comments.
+Patterns with a slash match paths relative to the current directory, others
+match names. Directory scans skip symlinks, .git, .venv, node_modules and
+__pycache__. Explicit file inputs bypass exclusions.
+
+## Share files across blocks
+
+Give blocks the same session name in one document. Each process starts at the
+session root. Files persist for the run, but cd, variables and imports do not.
+
+```sh doctrial session=demo
+echo hello > message.txt
+```
+
+```python doctrial session=demo
+from pathlib import Path
+print(Path("message.txt").read_text().strip())
+```
+
+```text expect
+hello
+```
 
 ## Development
 
