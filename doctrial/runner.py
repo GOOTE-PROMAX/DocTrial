@@ -1,0 +1,54 @@
+import difflib
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+
+from .markdown import Example
+
+
+def run(example: Example, timeout: float) -> str:
+    """Return a diagnostic on failure, otherwise an empty string."""
+    commands = {
+        "python": [sys.executable, "-c"],
+        "sh": ["sh", "-e", "-c"],
+        "bash": ["bash", "-e", "-o", "pipefail", "-c"],
+    }
+    with tempfile.TemporaryDirectory(prefix="doctrial-") as directory:
+        try:
+            proc = subprocess.Popen(
+                commands[example.language] + [example.code],
+                cwd=directory, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
+                start_new_session=True,
+            )
+        except (OSError, ValueError) as error:
+            return f"cannot start example: {error}"
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # A shell can have children that still hold the output pipes.
+            if os.name == "posix":
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                proc.kill()
+            proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
+            return f"timed out after {timeout:g}s"
+
+    if proc.returncode:
+        return f"exit {proc.returncode}\n{err or out}".rstrip()
+    actual = out.removesuffix("\n")
+    if example.expected is not None and actual != example.expected:
+        diff = difflib.unified_diff(
+            example.expected.split("\n"), actual.split("\n"),
+            fromfile="expected", tofile="actual", lineterm="",
+        )
+        return "stdout mismatch\n" + "\n".join(diff)
+    return ""
