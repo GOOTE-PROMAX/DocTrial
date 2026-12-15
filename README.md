@@ -147,3 +147,46 @@ hello
 
 Run `python3 -m unittest discover -v` from the checkout. The project also
 checks its own documentation on every push to main.
+
+## Docker and GitHub Actions
+
+Local execution is the default. To run trusted examples in containers, start a
+Linux Docker engine and fetch the image first. No host project files are mounted.
+
+```sh
+docker pull python:3.12-slim
+doctrial check . --run --sandbox docker --report container-results.html
+doctrial fix examples/stale.md --preview --sandbox docker
+```
+
+Each independent example gets a container. Named sessions share one container
+per document until the run ends. Commands run as UID 65534 in a writable
+64 MiB /tmp, with a read-only root, no external network, one CPU, 256 MiB
+memory and up to 64 processes. The image supplies Python, sh and Bash.
+Project dependencies from your virtual environment are unavailable inside.
+A timeout ends the Docker run early, so reports may be partial. Startup
+failure never falls back to local execution. Only use trusted inputs.
+Output is buffered on the host and containers do not guarantee complete isolation.
+
+After publishing this revision, use the following steps in an Ubuntu job with
+contents: read permissions. Pin the action to a reviewed commit for production.
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    persist-credentials: false
+- uses: GOOTE-PROMAX/DocTrial@main
+  with:
+    path: README.md
+    timeout: "10"
+    report: results.html
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: documentation-report
+    path: results.html
+```
+
+The action pulls the image automatically. The report input is optional.
+For local integration tests after pulling the image, run
+`DOCTRIAL_LIVE=1 python -m unittest tests.test_container.LiveTests`.

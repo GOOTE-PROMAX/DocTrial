@@ -23,3 +23,22 @@ jobs:
       - run: doctrial check README.md README.zh-CN.md
       - if: github.event_name == 'push'
         run: doctrial check README.md README.zh-CN.md --run
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./
+        with:
+          path: README.md
+          report: results.html
+      - run: python -m unittest tests.test_container.LiveTests -v
+        env:
+          DOCTRIAL_LIVE: "1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: documentation-report
+          path: results.html

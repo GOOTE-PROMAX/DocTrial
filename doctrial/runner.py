@@ -14,16 +14,19 @@ def run(example: Example, timeout: float) -> str:
         return execute(example, timeout, directory)[0]
 
 
-def execute(example: Example, timeout: float, directory: str) -> tuple[str, Optional[str]]:
+def execute(example: Example, timeout: float, directory: str, container=None) -> tuple[str, Optional[str]]:
     """Return diagnostic and actual stdout for output mismatches."""
     commands = {
-        "python": [sys.executable, "-c"],
+        "python": ["python" if container else sys.executable, "-c"],
         "sh": ["sh", "-e", "-c"],
         "bash": ["bash", "-e", "-o", "pipefail", "-c"],
     }
+    command = commands[example.language] + [example.code]
+    if container:
+        command = ["docker", "exec", container] + command
     try:
         proc = subprocess.Popen(
-            commands[example.language] + [example.code],
+            command,
             cwd=directory, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", errors="replace",

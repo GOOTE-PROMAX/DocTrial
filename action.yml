@@ -1,0 +1,31 @@
+name: DocTrial
+description: Check marked Markdown examples in isolated Python containers
+inputs:
+  path:
+    description: Markdown file or directory relative to the checkout
+    default: "."
+  timeout:
+    description: Timeout per example in seconds
+    default: "10"
+  report:
+    description: Optional new HTML report path
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - shell: bash
+      env:
+        DOC_PATH: ${{ inputs.path }}
+        DOC_TIMEOUT: ${{ inputs.timeout }}
+        DOC_REPORT: ${{ inputs.report }}
+      run: |
+        set -euo pipefail
+        docker pull python:3.12-slim
+        args=(check --run --sandbox docker --timeout="$DOC_TIMEOUT")
+        if [[ -n "$DOC_REPORT" ]]; then
+          args+=(--report="$DOC_REPORT")
+        fi
+        python -I -c 'import os, sys; sys.path.insert(0, os.environ["GITHUB_ACTION_PATH"]); from doctrial.cli import main; sys.exit(main())' "${args[@]}" -- "$DOC_PATH"

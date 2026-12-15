@@ -63,3 +63,19 @@ exclude = ["vendor", "docs/archive/*"]
 ```
 
 也可在当前目录的 .doctrialignore 中每行写一个通配模式，用 # 开头写注释。带斜杠的模式匹配相对路径，其余匹配名称。递归扫描会跳过符号链接、.git、.venv、node_modules 和 __pycache__。直接指定文件时不套用排除规则。
+
+## Docker 隔离执行与 GitHub Action
+
+默认仍在本机执行。启动 Linux Docker 引擎并拉取镜像后，可在项目虚拟环境中运行以下命令。
+
+```sh
+docker pull python:3.12-slim
+doctrial check . --run --sandbox docker --report container-results.html
+doctrial fix examples/stale.md --preview --sandbox docker
+```
+
+独立示例各用一个容器。同一文档内的同名会话共享容器。示例使用普通用户权限，根文件系统只读，临时目录可写，无法连接外网。每个容器限制为 1 个 CPU、256 MiB 内存、64 个进程和 64 MiB 临时目录。项目文件及本机虚拟环境不会挂载到容器中。
+
+容器启动失败时不会转为本机执行。运行超时会提前结束整轮检查，此时报告只包含已执行的示例。输出仍缓存在宿主机内存中，请只运行可信文档。
+
+推送本版本后，可在 Ubuntu 工作流中使用 [GitHub Action 配置示例](README.md#docker-and-github-actions)。它会自动拉取镜像并在容器中检查指定路径。报告文件名可选，生产项目建议固定到审核过的提交。
